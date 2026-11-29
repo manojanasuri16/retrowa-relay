@@ -1,0 +1,22 @@
+{
+  "name": "retrowa-relay",
+  "version": "0.2.0",
+  "description": "RetroWA relay (unofficial WhatsApp Web bridge)",
+  "main": "src/index.js",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node test/test.js"
+  },
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "jimp": "^1.7.0",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4"
+  },
+  "private": true
+}
