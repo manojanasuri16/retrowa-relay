@@ -1,9 +1,33 @@
 'use strict';
-// Media conversion helpers (ffmpeg / ImageMagick `convert`). All work on Buffers via temp files.
+// Media conversion helpers (ffmpeg / ffprobe only). All work on Buffers via temp files.
+// Tool paths come from configure() (env FFMPEG_PATH / FFPROBE_PATH via config.js).
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+
+const tools = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' };
+const present = { ffmpeg: null, ffprobe: null }; // null = unknown (not checked yet)
+function configure(o) {
+  if (o && o.ffmpeg) tools.ffmpeg = o.ffmpeg;
+  if (o && o.ffprobe) tools.ffprobe = o.ffprobe;
+  present.ffmpeg = present.ffprobe = null;
+}
+function probeTool(bin) {
+  return new Promise((resolve) => {
+    let p;
+    try { p = spawn(bin, ['-version'], { stdio: 'ignore' }); } catch (e) { return resolve(false); }
+    const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (e) { /* */ } resolve(false); }, 10000);
+    p.on('error', () => { clearTimeout(t); resolve(false); });
+    p.on('close', (c) => { clearTimeout(t); resolve(c === 0); });
+  });
+}
+async function check() {
+  present.ffmpeg = await probeTool(tools.ffmpeg);
+  present.ffprobe = await probeTool(tools.ffprobe);
+  return { ffmpeg: present.ffmpeg, ffprobe: present.ffprobe, ffmpegPath: tools.ffmpeg, ffprobePath: tools.ffprobe };
+}
+const hasFfmpeg = () => present.ffmpeg !== false;
 
 let active = 0;
 const queue = [];
@@ -16,12 +40,15 @@ async function slot(fn) {
 
 function run(cmd, args, timeoutMs) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const name = cmd === tools.ffprobe ? 'ffprobe' : 'ffmpeg';
+    if (present[name] === false) return reject(new Error(name + ' not available'));
+    let p;
+    try { p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return reject(new Error(name + ' not available')); }
     let out = [], err = '';
     p.stdout.on('data', (d) => out.push(d));
     p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
     const t = setTimeout(() => { p.kill('SIGKILL'); }, timeoutMs || 120000);
-    p.on('error', (e) => { clearTimeout(t); reject(new Error(cmd + ' not available')); });
+    p.on('error', (e) => { clearTimeout(t); reject(new Error(name + ' not available')); });
     p.on('close', (code) => {
       clearTimeout(t);
       if (code === 0) resolve(Buffer.concat(out));
@@ -43,7 +70,7 @@ async function withTmp(buf, inExt, fn) {
 function ffmpeg(buf, inExt, ext, args, timeoutMs) {
   return slot(() => withTmp(buf, inExt, async (inp, dir) => {
     const out = path.join(dir, 'out' + ext);
-    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', inp, ...args, out], timeoutMs);
+    await run(tools.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', inp, ...args, out], timeoutMs);
     return fs.promises.readFile(out);
   }));
 }
@@ -59,13 +86,13 @@ function sniff(buf) {
 
 const duration = (buf, ext) => slot(() => withTmp(buf, ext || '.bin', async (inp) => {
   try {
-    const o = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', inp], 20000);
+    const o = await run(tools.ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', inp], 20000);
     return Math.max(0, Math.round(parseFloat(o.toString()) || 0));
   } catch (e) { return 0; }
 }));
 
 module.exports = {
-  sniff, duration,
+  sniff, duration, configure, check, hasFfmpeg, tools,
   toPtt: (buf) => ffmpeg(buf, '.bin', '.ogg', ['-vn', '-t', '900', '-c:a', 'libopus', '-b:a', '24k', '-ar', '48000', '-ac', '1', '-application', 'voip', '-f', 'ogg']),
   toAac: (buf) => ffmpeg(buf, '.bin', '.m4a', ['-vn', '-t', '1800', '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-f', 'ipod']),
   toMp4: (buf) => ffmpeg(buf, '.bin', '.mp4', ['-t', '600', '-vf', "scale='min(640,iw)':-2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p',
@@ -80,11 +107,7 @@ module.exports = {
   async webpToPng(buf, w) {
     return slot(() => withTmp(buf, '.webp', async (inp, dir) => {
       const out = path.join(dir, 'out.png');
-      try {
-        await run('convert', [inp + '[0]', '-background', 'white', '-resize', w + 'x' + w + '>', 'png:' + out], 30000);
-      } catch (e) {
-        await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', inp, '-frames:v', '1', '-vf', "scale='min(" + w + ",iw)':-2", out], 30000);
-      }
+      await run(tools.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', inp, '-frames:v', '1', '-vf', "scale='min(" + w + ",iw)':-2", '-f', 'image2', '-c:v', 'png', out], 30000);
       return fs.promises.readFile(out);
     }));
   },

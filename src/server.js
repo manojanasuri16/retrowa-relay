@@ -53,6 +53,8 @@ function createServer(backend, opts) {
   const token = opts.token || '';
   const cacheDir = opts.cacheDir || '';
   const noAvatar = new Map();
+  const startedAt = Date.now();
+  const version = opts.version || '0';
   let seq = 0;
   const events = [];
   const waiters = new Set();
@@ -96,6 +98,9 @@ function createServer(backend, opts) {
     if (!token || q.get('k') !== token) return text(res, 'forbidden\n', 403);
 
     switch (p) {
+      case '/health': {
+        return text(res, line(['ok', version, conv.hasFfmpeg() ? 1 : 0, Math.floor((Date.now() - startedAt) / 1000)]));
+      }
       case '/status': {
         const s = backend.getState();
         return text(res, line([s.state, s.detail || '']));
@@ -164,6 +169,7 @@ function createServer(backend, opts) {
         if (!src) return text(res, 'not found\n', 404);
         try {
           const kind = conv.sniff(src);
+          if ((kind === 'webp' || kind === 'other') && !conv.hasFfmpeg()) return text(res, 'err\tffmpeg not available\n');
           if (kind === 'webp') src = await conv.webpToPng(src, w);
           else if (kind === 'other') src = await conv.videoFrame(src);
           const img = await Jimp.read(src);
@@ -185,6 +191,7 @@ function createServer(backend, opts) {
         w = Math.min(w, 256);
         const src = id ? await backend.thumbSource(id) : null;
         if (!src) return text(res, 'not found\n', 404);
+        if (conv.sniff(src) === 'webp' && !conv.hasFfmpeg()) return text(res, 'err\tffmpeg not available\n');
         try {
           const png = conv.sniff(src) === 'webp' ? await conv.webpToPng(src, w) : src;
           const img = await Jimp.read(png);
@@ -196,6 +203,7 @@ function createServer(backend, opts) {
         const id = q.get('id');
         const m = id ? await backend.media(id) : null;
         if (!m) return text(res, 'not found\n', 404);
+        if (!conv.hasFfmpeg()) return text(res, 'err\tffmpeg not available\n');
         const amr = q.get('fmt') === 'amr';
         try {
           const out = amr ? await conv.toAmr(m.buffer, MAX_AUDIO_SEC) : await conv.toWav(m.buffer, MAX_AUDIO_SEC);
@@ -206,6 +214,7 @@ function createServer(backend, opts) {
         const id = q.get('id');
         const m = id ? await backend.media(id) : null;
         if (!m) return text(res, 'not found\n', 404);
+        if (!conv.hasFfmpeg()) return text(res, 'err\tffmpeg not available\n');
         try {
           const out = await conv.to3gp(m.buffer);
           if (out.length > MAX_VIDEO) return text(res, 'err\ttoo big\n', 413);
@@ -248,6 +257,7 @@ function createServer(backend, opts) {
         });
         const buf = Buffer.concat(chunks);
         if (buf.length !== len) return text(res, 'err\tbody length mismatch\n');
+        if (kind !== 'image' && kind !== 'document' && !conv.hasFfmpeg()) return text(res, 'err\tffmpeg not available\n');
         try {
           const name = (q.get('name') || '').replace(/[\/\\]/g, '_').slice(0, 100);
           const o = { name, caption: (q.get('caption') || '').slice(0, MAX_TEXT), quote: q.get('quote') || '' };

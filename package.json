@@ -1,6 +1,6 @@
 {
   "name": "retrowa-relay",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "RetroWA relay (unofficial WhatsApp Web bridge)",
   "main": "src/index.js",
   "directories": {
@@ -8,6 +8,8 @@
   },
   "scripts": {
     "start": "node src/index.js",
+    "start:embedded": "node src/embedded.js",
+    "bundle:android": "bash scripts/bundle-android.sh",
     "test": "node test/test.js"
   },
   "author": "",

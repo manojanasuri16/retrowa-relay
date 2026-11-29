@@ -8,6 +8,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { createServer } = require('../src/server');
+const conv = require('../src/convert');
 const { classify, mapStatus } = require('../src/baileys-backend');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'rwtest-'));
@@ -17,7 +18,7 @@ const FF = ['-hide_banner', '-loglevel', 'error', '-y'];
 const OGG = fixture('a.ogg', 'ffmpeg', FF.concat(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:a', 'libopus']));
 const WAV = fixture('a.wav', 'ffmpeg', FF.concat(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-ar', '8000', '-ac', '1']));
 const MP4 = fixture('v.mp4', 'ffmpeg', FF.concat(['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10:duration=1', '-f', 'lavfi', '-i', 'sine=duration=1', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac']));
-const WEBP = fixture('s.webp', 'convert', ['-size', '300x200', 'xc:red', '-define', 'webp:lossless=true']).length ? fs.readFileSync(path.join(TMP, 's.webp')) : null;
+const WEBP = fixture('s.webp', 'ffmpeg', FF.concat(['-f', 'lavfi', '-i', 'color=c=red:s=300x200:d=1', '-frames:v', '1', '-c:v', 'libwebp', '-lossless', '1']));
 const T = (b) => b.toString('hex');
 
 class Mock extends EventEmitter {
@@ -411,6 +412,41 @@ async function t(name, fn) { await fn(); n++; console.log('ok  ' + name); }
     await assert.rejects(() => be.react('M2', 'x'), /boom/);
     await assert.rejects(() => be.react('NOPE', 'x'), /message not found/);
     be.store.flush();
+  });
+
+  await t('/health format and token', async () => {
+    assert.strictEqual((await fetch(base + '/health')).status, 403);
+    const { body } = await get('/health');
+    assert.match(body, /^ok\t[^\t]+\t1\t\d+\n$/);
+  });
+  await t('webp goes through ffmpeg only (no convert/magick spawned)', async () => {
+    assert.ok(!/['"](convert|magick)['"]/.test(require('fs').readFileSync(require.resolve('../src/convert'), 'utf8').replace(/\/\/.*$/gm, '')));
+    const png = await conv.webpToPng(WEBP, 96);
+    const img = await Jimp.read(png);
+    assert.ok(img.bitmap.width === 96 && img.bitmap.height === 64, img.bitmap.width + 'x' + img.bitmap.height);
+  });
+  await t('ffmpeg missing: health 0, endpoints err, others fine', async () => {
+    const saved = Object.assign({}, conv.tools);
+    conv.configure({ ffmpeg: path.join(TMP, 'nope-ffmpeg'), ffprobe: path.join(TMP, 'nope-ffprobe') });
+    const c = await conv.check();
+    assert.strictEqual(c.ffmpeg, false);
+    try {
+      assert.match((await get('/health')).body, /^ok\t[^\t]+\t0\t\d+\n$/);
+      assert.strictEqual((await get('/sticker?id=STK')).body, 'err\tffmpeg not available\n');
+      assert.strictEqual((await get('/thumb?id=STK')).body, 'err\tffmpeg not available\n');
+      assert.strictEqual((await get('/audio?id=AUD')).body, 'err\tffmpeg not available\n');
+      assert.strictEqual((await get('/video?id=VID')).body, 'err\tffmpeg not available\n');
+      const up = await fetch(base + '/upload?k=' + K + '&jid=111@s.whatsapp.net&kind=ptt', { method: 'POST', body: OGG });
+      assert.strictEqual(await up.text(), 'err\tffmpeg not available\n');
+      assert.match((await get('/status')).body, /^\w+\t/);
+      assert.match((await get('/chats')).body, /^111@/);
+      const doc = await fetch(base + '/upload?k=' + K + '&jid=111@s.whatsapp.net&kind=document&name=a.txt', { method: 'POST', body: 'hi' });
+      assert.strictEqual(await doc.text(), 'ok\tMEDIA1\n');
+    } finally {
+      conv.configure({ ffmpeg: saved.ffmpeg, ffprobe: saved.ffprobe });
+      await conv.check();
+    }
+    assert.match((await get('/health')).body, /\t1\t/);
   });
 
   server.close();

@@ -92,7 +92,7 @@ class BaileysBackend extends EventEmitter {
     this.retry = 0;
     this.pres = {};
     this.blocked = new Set();
-    this.logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
+    this.logger = pino({ level: process.env.LOG_LEVEL || 'warn' }, cfg.logStream || undefined);
   }
 
   getState() { return { state: this.state, detail: this.detail }; }
@@ -727,6 +727,14 @@ class BaileysBackend extends EventEmitter {
     if (this.state === 'open') throw new Error('already linked');
     const code = await this.sock.requestPairingCode(phone);
     return String(code).replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+  }
+  // Clean stop: no reconnects, flush the store, close the socket. Auth creds are written by
+  // Baileys on every creds.update, so nothing else is pending.
+  async shutdown() {
+    this.stopped = true;
+    try { this.store.flush(); } catch (e) { /* ignore */ }
+    try { if (this.sock && this.sock.end) this.sock.end(undefined); } catch (e) { /* ignore */ }
+    try { this.store.flush(); } catch (e) { /* ignore */ }
   }
   async logout() {
     this.stopped = true;

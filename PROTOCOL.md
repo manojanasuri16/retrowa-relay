@@ -97,3 +97,4 @@ Message ids are the WhatsApp message id; the relay resolves id -> chat itself.
 - `/group` add/remove/promote/demote take numbers or jids as comma list in `v` (or `p`); `create` returns `ok<TAB>group jid`, `invite` returns `ok<TAB>code`.
 - `/chatctl&a=mute&v=<hours>`; archive/unarchive/unread/clear/delete need at least one stored message in the chat. `/presence&on=0` only stops local reporting.
 - `/upload` needs POST with `Content-Length` (max 16 MB); `name` is used for documents. Unknown/failed ids give `err<TAB>message not found`.
+- `GET /health` (token required like every endpoint) -> `ok<TAB>version<TAB>ffmpeg<TAB>uptime_s`, where `ffmpeg` is `1` when the relay's ffmpeg binary was found at startup and `0` otherwise. Without ffmpeg, `/audio`, `/video`, `/sticker` of webp, `/thumb` of webp/video and `/upload` of ptt/audio/video answer `err<TAB>ffmpeg not available` (HTTP 200); everything else works unchanged.
